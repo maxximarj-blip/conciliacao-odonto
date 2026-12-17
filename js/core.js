@@ -202,7 +202,7 @@ const Core = (() => {
         Se não bater, fica pendente na divergência para o usuário decidir.
      4) Sem nenhuma planilha → usa o dentista do sistema, se estiver cadastrado.
      5) Decisões do usuário: resoluções de divergência, lançamentos não localizados e troca linha a linha. */
-  function reconcile({ systemRows, dentistFiles, dentistas, especialidades, situacoesBase, overrides = {}, diariasOverride = {}, resolucoes = {}, lancamentos = {}, splits = {}, regrasProc = [], aprovadas = {}, decAtend = {}, tolAtend = 1, tolDiv = 1, glosas = [], regraValor = null, regraOrto = null }) {
+  function reconcile({ systemRows, dentistFiles, dentistas, especialidades, situacoesBase, overrides = {}, diariasOverride = {}, resolucoes = {}, lancamentos = {}, splits = {}, regrasProc = [], aprovadas = {}, decAtend = {}, tolAtend = 1, tolDiv = 1, glosas = [], regraValor = null, regraOrto = null, pendPagas = [] }) {
     const byId = Object.fromEntries(dentistas.map(d => [d.id, d]));
     const files = dentistFiles.filter(f => f.dentistaId);
     const add = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
@@ -233,7 +233,8 @@ const Core = (() => {
       let exec = null, origem = 'nao_identificado', alerta = '', atPendente = null;
       if (cands.length === 1) { exec = cands[0]; origem = 'dentista'; }
       else if (cands.length > 1) { origem = 'conflito'; alerta = 'Guia informada por: ' + cands.map(id => byId[id]?.nome).join(', '); }
-      return { ...r, executorId: exec, origem, alerta, candidatos: cands, atPendente, pend: ehPendente(r) && !aprovadas[r.id], aprovado: ehPendente(r) && !!aprovadas[r.id], pendOriginal: ehPendente(r) };
+      const vAp = ehPendente(r) && aprovadas[r.id] && aprovadas[r.id].valor != null ? +aprovadas[r.id].valor : null;
+      return { ...r, ...(vAp != null ? { valor: vAp, valorOriginal: r.valor } : {}), executorId: exec, origem, alerta, candidatos: cands, atPendente, pend: ehPendente(r) && !aprovadas[r.id], aprovado: ehPendente(r) && !!aprovadas[r.id], pendOriginal: ehPendente(r) };
     });
     // regras automáticas por procedimento (ex.: Consulta odontológica → CLINICA) têm prioridade sobre os cruzamentos
     const regras = regrasProc.filter(rg => rg.termo && byId[rg.dentistaId]).map(rg => ({ ...rg, k: norm(rg.termo) }));
@@ -400,6 +401,8 @@ const Core = (() => {
     }));
 
     // ---- glosas descontadas da comissão (reduzem a base do executor)
+    // pendências de outros meses aprovadas para pagamento nesta competência
+    pendPagas.forEach(p => { if (p.dentistaId && byId[p.dentistaId]) extras.push({ tipo: 'pendencia', dentistaId: p.dentistaId, valor: +p.valor || 0, comissionavel: true, data: null, key: 'pp:' + p.id, ref: p.guia, guia: p.guia, paciente: p.paciente || '', origemComp: p.origemComp, descricao: `Pendência de ${p.origemComp}: ${p.procedimento || ''}` }); });
     glosas.forEach(g => { if (g.dentistaId && g.valor) extras.push({ tipo: 'glosa', dentistaId: g.dentistaId, valor: -Math.abs(g.valor), comissionavel: true, data: null, key: 'gl:' + g.id, ref: g.guia, paciente: g.paciente || '', descricao: `Glosa: ${g.procedimento || ''}` }); });
 
     // ---- resumo por dentista
@@ -415,6 +418,7 @@ const Core = (() => {
       const d = byId[e.dentistaId]; if (!d) return;
       const s = get(d);
       if (e.tipo === 'glosa') { s.glosas += e.valor; s.base += e.valor; return; }
+      if (e.tipo === 'pendencia') { s.producao += e.valor; s.procs++; if (e.guia) s.guias.add('pp' + e.guia); s.base += e.valor; s.pendPagas = (s.pendPagas || 0) + e.valor; return; }
       s.producao += e.valor;
       if (e.tipo === 'split') { s.divididas += e.valor; s.procs++; if (e.guia) s.guias.add(e.guia); }
       else s.ajustes += e.valor;
@@ -431,7 +435,7 @@ const Core = (() => {
       else if (forma === 'diaria') comissao = diarias * valorRef;
       else if (forma === 'fixo') comissao = valorRef;
       comissao = Math.round(comissao * 100) / 100;
-      return { dentistaId: d.id, nome: d.nome, especialidade: esp?.nome || '—', forma, valorRef, guias: s.guias.size, procs: s.procs, producao: s.producao, base: s.base, ajustes: s.ajustes, glosas: s.glosas, divididas: s.divididas, pendente: s.pendente, diarias, diariasCalc, comissao };
+      return { dentistaId: d.id, nome: d.nome, especialidade: esp?.nome || '—', forma, valorRef, guias: s.guias.size, procs: s.procs, producao: s.producao, base: s.base, ajustes: s.ajustes, glosas: s.glosas, pendPagas: s.pendPagas || 0, divididas: s.divididas, pendente: s.pendente, diarias, diariasCalc, comissao };
     }).sort((a, b) => b.producao - a.producao);
 
     const divPend = new Set(divergencias.filter(d => !d.decididaAtend && (!d.resolucao || d.resolucao.decisao === 'pendente')).map(d => d.key)).size;
@@ -442,6 +446,7 @@ const Core = (() => {
       comissao: resumoArr.reduce((a, r) => a + r.comissao, 0),
       ajustes: extras.filter(e => e.tipo !== 'split' && e.tipo !== 'glosa').reduce((a, e) => a + e.valor, 0),
       glosas: extras.filter(e => e.tipo === 'glosa').reduce((a, e) => a + e.valor, 0),
+      pendPagasQtd: extras.filter(e => e.tipo === 'pendencia').length, pendPagasValor: extras.filter(e => e.tipo === 'pendencia').reduce((a, e) => a + e.valor, 0),
       identificadas: mov.filter(l => l.executorId || l.origem === 'split').length,
       divididas: mov.filter(l => l.origem === 'split').length,
       viaDentista: mov.filter(l => l.origem === 'dentista' || l.origem === 'atendimento').length,
@@ -485,6 +490,7 @@ const Core = (() => {
     });
     result.extras.forEach(e => {
       if (e.dentistaId !== dentistaId) return;
+      if (e.tipo === 'pendencia') { const o = get('p:' + e.key); o.pendPaga = e.origemComp; o.temSis = true; o.apurado += e.valor; o.base += e.valor; o.guiasSis.add(e.ref); o.procSis.push(e.descricao); o.paciente = o.paciente || e.paciente; return; }
       if (e.tipo === 'glosa') { const o = get('l:' + e.key); o.glosa = true; o.temSis = true; o.apurado += e.valor; o.base += e.valor; o.guiasSis.add(e.ref); o.procSis.push(e.descricao); o.paciente = o.paciente || e.paciente; return; }
       const k = e.key ? (/^[gr]:/.test(e.key) ? keyGuia(e.key.slice(2)) : e.key) : (e.tipo === 'split' && e.guia ? keyGuia(e.guia) : e.tipo === 'lancamento' ? 'x:' + e.ref : sysAt.has(e.ref) ? 'a:' + e.ref : 'g:' + e.ref);
       const o = get(k); o.temSis = true; o.apurado += e.valor; if (e.comissionavel !== false) o.base += e.valor; if (e.tipo === 'ajuste') o.ajusteInf = true; o.origens.add(e.tipo); o.procSis.push(e.descricao + (e.tipo === 'ajuste' ? ' (ajuste)' : ''));
@@ -498,6 +504,7 @@ const Core = (() => {
     const rows = [...M.values()].map(o => {
       let status;
       if (o.glosa) status = 'glosa';
+      else if (o.pendPaga) status = 'pend_paga';
       else if (o.temInf && o.temSis) status = Math.abs(o.informado - o.apurado) <= Math.max(0.05, tol) ? 'ok' : 'dif';
       else if (o.temInf) status = o.k.startsWith('x:') ? 'nao_localizado' : pendKeys.has(o.k) ? 'pendente' : 'outro';
       else status = 'so_sistema';

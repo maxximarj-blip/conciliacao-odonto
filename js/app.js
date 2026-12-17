@@ -198,7 +198,7 @@ function resetEstado() {
   S.sys = null; S.denFiles = []; S.situacoes = []; S.sitBase = new Set();
   S.overrides = {}; S.overridesAuto = {}; S.aprovadas = {}; S.pagamentos = []; S.decAtend = {}; S.decGuia = {}; S.decGuiaAuto = {}; S.trava = {}; S.diarias = {}; S.resolucoes = {}; S.lancamentos = {}; S.splits = {}; S.result = null;
   S.conciliado = false; S.conciliadoSalvo = false; S.glosaDec = {}; S.glosa = null; S.hist = { sis: {}, sisAt: {}, inf: {}, ok: false };
-  S.undoLote = [];
+  S.undoLote = []; S.pendPagas = []; S.transferidas = {};
   S.view = { orig: 'todas', dent: '', q: '', page: 0 }; S.divView = { f: 'pend', page: 0 };
   $('#tolDiv').value = 1; $('#limClin').value = 21; $('#limModo').value = 'atendimento';
 }
@@ -230,6 +230,7 @@ async function abrirCompetencia(mes) {
       }
     }
     S.ro = S.conc.status === 'fechada'; S.conciliado = !!S.conciliadoSalvo; S.conciliadoSalvo = false;
+    await carregarPendPagas();
     if (S.sys) run(false); else renderResult();
     renderAllConc(); renderCompBar();
     if (S.sys) atualizarHistorico(false);
@@ -475,7 +476,7 @@ function run(go) {
   if (!S.sys) return;
   S.result = Core.reconcile({
     systemRows: S.sys.rows, dentistFiles: S.denFiles.filter(f => f.dentistaId), dentistas: S.cad.dentistas, especialidades: S.cad.especialidades,
-    situacoesBase: [...S.sitBase], overrides: S.overrides, diariasOverride: S.diarias, resolucoes: S.resolucoes, lancamentos: S.lancamentos, splits: S.splits, regrasProc: S.cad.regras.filter(r => r.ativo && dentById(r.dentistaId)?.ativo), aprovadas: S.aprovadas, decAtend: { ...S.decAtend, ...decisoesGuiaParaMotor() }, tolDiv: Math.max(0, +$('#tolDiv').value || 0), glosas: glosasParaMotor(), regraValor: regraValorAtual(), regraOrto: { ids: ortodontistas() },
+    situacoesBase: [...S.sitBase], overrides: S.overrides, diariasOverride: S.diarias, resolucoes: S.resolucoes, lancamentos: S.lancamentos, splits: S.splits, regrasProc: S.cad.regras.filter(r => r.ativo && dentById(r.dentistaId)?.ativo), aprovadas: S.aprovadas, decAtend: { ...S.decAtend, ...decisoesGuiaParaMotor() }, tolDiv: Math.max(0, +$('#tolDiv').value || 0), glosas: glosasParaMotor(), pendPagas: pendPagasParaMotor(), regraValor: regraValorAtual(), regraOrto: { ids: ortodontistas() },
   });
   renderResult(); renderCompBar(); if (!$('#tab-glosa').classList.contains('hide')) renderGlosa();
   if (go) { S.view.page = 0; showTab('res'); }
@@ -521,8 +522,8 @@ function renderResumo() {
 }
 /* ===================== conferência do dentista ===================== */
 const ST_LBL = { ok: '✓ Conciliado', dif: '≠ Diferença', so_sistema: 'Só no sistema', outro: 'Apurado p/ outro / sem executor', pendente: 'Pendente no sistema', nao_localizado: 'Não localizado no sistema' };
-const ST_CURTO = { ok: '✓ Conciliado', dif: '≠ Diferença', so_sistema: 'Só no sistema', outro: 'Com outro dentista', pendente: 'Pendente', nao_localizado: 'Não está no sistema', glosa: 'Glosa' };
-ST_LBL.glosa = 'Glosa descontada';
+const ST_CURTO = { ok: '✓ Conciliado', dif: '≠ Diferença', so_sistema: 'Só no sistema', outro: 'Com outro dentista', pendente: 'Pendente', nao_localizado: 'Não está no sistema', glosa: 'Glosa', pend_paga: 'Pendência paga' };
+ST_LBL.glosa = 'Glosa descontada'; ST_LBL.pend_paga = 'Pendência de outro mês';
 function remDent(id) { const d = dentById(id), esp = d ? S.cad.especialidades.find(e => e.id === d.especialidadeId) : null; return { forma: d?.forma || esp?.forma || 'percentual', valor: Number(d?.valor ?? esp?.valor ?? 0) }; }
 const tagDm = r => r.status === 'outro' && (r.det?.executores || []).every(x => x === null) ? 'Aguardando decisão' : ST_CURTO[r.status];
 function comissaoLinha(id, base) { const r = remDent(id); return r.forma === 'percentual' ? base * r.valor / 100 : null; }
@@ -538,6 +539,7 @@ function situacaoDet(r, id) {
     case 'nao_localizado': { const d = r.det?.decisao; return !d ? 'A guia não está na planilha da clínica deste mês: aguardando decisão.' : d.descartado ? `Não considerado neste mês${d.motivo ? ` (${d.motivo})` : ''}.` : d.dentistaId === id ? `Não está no sistema; pago a você pelo valor informado (${brl(d.valor ?? r.informado)}).` : `Não está no sistema; atribuído a ${nm(d.dentistaId)}.`; }
     case 'so_sistema': return `Lançado pela clínica e atribuído a você ${origem.join(', ') || ''}. Comissão sobre ${brl(r.base)}.`;
     case 'glosa': return `Glosa do convênio descontada da base: ${r.procSis.join('; ')}.`;
+    case 'pend_paga': return `Pendência de ${r.pendPaga} aprovada para pagamento nesta competência. Comissão sobre ${brl(r.base)}.`;
   }
   return '';
 }
@@ -582,7 +584,7 @@ function renderConferencia() {
       <td class="two"><span class="l">${esc(r.procInf.join('; ') || '—')}</span><small>${esc(r.procSis.join('; ') || '—')}</small></td>
       <td class="num" style="color:${r.base ? (r.base < 0 ? 'var(--bad)' : 'var(--ink)') : 'var(--muted)'}">${r.base ? brl(r.base) : '—'}</td>
       <td class="num"><b style="color:${com(r) < 0 ? 'var(--bad)' : 'var(--ink)'}">${com(r) == null ? '—' : com(r) ? brl(com(r)) : '—'}</b></td>
-      <td><span class="tag st-${r.status === 'glosa' ? 'nao_localizado' : r.status}">${tagDm(r)}</span><div style="font-size:11.5px;line-height:1.35;margin-top:4px;color:var(--ink2)">${esc(situacaoDet(r, id))}</div></td></tr>`).join('') : '<tr><td colspan="6" class="empty">Nada neste filtro.</td></tr>'}</tbody>
+      <td><span class="tag st-${r.status === 'glosa' ? 'nao_localizado' : r.status === 'pend_paga' ? 'ok' : r.status}">${tagDm(r)}</span><div style="font-size:11.5px;line-height:1.35;margin-top:4px;color:var(--ink2)">${esc(situacaoDet(r, id))}</div></td></tr>`).join('') : '<tr><td colspan="6" class="empty">Nada neste filtro.</td></tr>'}</tbody>
     <tfoot><tr><td colspan="3">${n0(rows.length)} linha(s) · clique no atendimento para abrir a linha na conferência</td><td class="num">${brl(rows.reduce((a, r) => a + r.base, 0))}</td><td class="num">${remDent(id).forma === 'percentual' ? brl(rows.reduce((a, r) => a + (com(r) || 0), 0)) : '—'}</td><td></td></tr></tfoot>`;
 }
 
@@ -1202,10 +1204,18 @@ function renderPend() {
   $('#pendEmpty').classList.toggle('hide', !!R); $('#pendBody').classList.toggle('hide', !R);
   const cnt = $('#cntPend');
   if (!R) { cnt.style.display = 'none'; return; }
-  const TODAS = R.pendentes, P = TODAS.filter(l => l.pend), A = TODAS.filter(l => l.aprovado);
+  const TODAS = R.pendentes, P = TODAS.filter(l => l.pend && !transf(l)), A = TODAS.filter(l => l.aprovado || transf(l));
   cnt.textContent = P.length; cnt.style.display = P.length ? '' : 'none';
-  $('#pendChips').innerHTML = `<span class="chip miss">🔒 Em aberto: ${n0(P.length)} · <b>${brl(R.tot.pendentesValor)}</b> · fora do movimento</span>
-    <span class="chip ok">✓ Pagamento aprovado: ${n0(A.length)} · <b>${brl(R.tot.aprovadasValor)}</b> · entram na produção e na comissão</span>`;
+  const nTr = TODAS.filter(l => transf(l)).length, PP = S.pendPagas || [];
+  $('#pendChips').innerHTML = `<span class="chip miss">🔒 Em aberto: ${n0(P.length)} · <b>${brl(P.reduce((a, l) => a + (+l.valor || 0), 0))}</b> · fora do movimento</span>
+    <span class="chip ok">✓ Pagamento aprovado: ${n0(A.length - nTr)} · <b>${brl(R.tot.aprovadasValor)}</b> · entram na comissão deste mês</span>${nTr ? `<span class="chip">↪ Aprovadas para outro mês: ${n0(nTr)}</span>` : ''}${S.pendPagasOk === false ? '<span class="chip miss">⚠ Rode o SQL da atualização 2026.12.17 para pagar pendências em outro mês</span>' : ''}`;
+  $('#pendRecebidas').classList.toggle('hide', !PP.length);
+  if (PP.length) $('#pendRecebidas').innerHTML = `<div class="row" style="margin-bottom:8px"><h3 style="margin:0">Pendências de outros meses pagas nesta competência</h3><span class="sp"></span><span class="muted" style="font-size:12px">${n0(PP.length)} guia(s) · ${brl(PP.reduce((a, p) => a + (+p.valor || 0), 0))} · já entram na comissão</span></div>
+    <table class="t"><colgroup><col style="width:12%"><col style="width:11%"><col style="width:16%"><col style="width:20%"><col style="width:16%"><col style="width:10%"><col style="width:15%"></colgroup>
+    <thead><tr><th>Mês de origem</th><th>Guia</th><th>Paciente</th><th>Procedimento</th><th>Executor</th><th class="num">Valor</th><th style="text-align:right">Aprovado</th></tr></thead>
+    <tbody>${PP.map(p => `<tr><td>${compLabel(p.origem_competencia)}</td><td class="mono" style="font-size:12px">${esc(p.guia || '—')}</td><td>${esc(p.paciente || '—')}</td><td>${esc(p.procedimento || '—')}<div class="muted" style="font-size:11px">${esc(p.motivo || '')}</div></td><td>${esc(dentById(p.dentista_id)?.nome || '—')}</td><td class="num">${brl(p.valor)}</td>
+      <td style="text-align:right"><div class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap"><div class="muted" style="font-size:11px;line-height:1.2">${dtf(p.criado_em)}<br>${esc(p.criado_por || '')}</div>${S.ro ? '' : `<button class="btn ghost sm" data-ppdel="${p.id}" title="Desfazer">↺</button>`}</div></td></tr>`).join('')}</tbody></table>`;
+  $('#pendRecebidas').querySelectorAll('[data-ppdel]').forEach(b => b.onclick = () => { const x = PP.find(p => p.id === b.dataset.ppdel); if (x) desfazerTransf(x); });
   // por executor / por motivo (somente em aberto)
   const byE = {};
   P.forEach(l => {
@@ -1232,9 +1242,9 @@ function renderPend() {
   const list = base.filter(l => (!V.dent || (V.dent === '_' ? !l.executorId && l.origem !== 'split' : l.executorId === V.dent || (l.split || []).some(p => p.dentistaId === V.dent)))
     && (!qq || Core.norm([l.guiaRaw, l.atendimento, l.paciente, l.procedimento, l.obs, l.dentistaSistema].join(' ')).includes(qq)));
   S.pendExp = { list, eRows, mRows, f: V.f };
-  const aprovaveis = list.filter(l => l.pend && (l.executorId || l.origem === 'split'));
+  const aprovaveis = list.filter(l => l.pend && !transf(l) && (l.executorId || l.origem === 'split'));
   $('#pBulk').textContent = `✓ Aprovar pgto das filtradas com executor (${n0(aprovaveis.length)})`;
-  $('#pBulk').disabled = S.ro || !aprovaveis.length;
+  $('#pBulk').disabled = !aprovaveis.length;
   const PG = 50, pages = Math.max(1, Math.ceil(list.length / PG)); if (V.page >= pages) V.page = pages - 1;
   const sl = list.slice(V.page * PG, (V.page + 1) * PG);
   $('#tblPend').innerHTML = `<colgroup><col style="width:8%"><col style="width:12%"><col style="width:11%"><col style="width:15%"><col style="width:14%"><col style="width:17%"><col style="width:8%"><col style="width:15%"></colgroup>
@@ -1245,27 +1255,96 @@ function renderPend() {
       <td title="${esc(l.procedimento)}">${esc(l.procedimento || '—')}</td>
       <td title="${esc(l.alerta || l.regraTxt || ORIG_LBL[l.origem] || '')}"><select class="inp" data-pov="${l.id}" ${S.ro ? 'disabled' : ''} style="${l.executorId || l.origem === 'split' ? '' : 'border-color:var(--warn)'}">${l.origem === 'split' ? `<option value="_cur" selected>÷ ${esc(partesTxt(l.split))}</option>` : ''}${dentOpts(l.executorId, '— sem executor —')}</select></td>
       <td class="two"><span class="l" title="${esc(l.obs)}">${esc(l.obs || '—')}</span><small>${esc(l.status || l.situacao)}</small></td><td class="num">${brl(l.valor)}</td>
-      <td style="text-align:right">${l.aprovado ? `<div class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap"><div style="text-align:right;line-height:1.2" title="${esc(ap?.por || '')}"><b style="color:var(--ok);font-size:12px">✓ Aprovado</b><div class="muted" style="font-size:11px">${ap?.em ? dtf(ap.em) : ''}</div></div><button class="btn ghost sm" data-desap="${l.id}" ${S.ro ? 'disabled' : ''} title="Desfazer aprovação">↺</button></div>` : `<button class="btn sm pri" data-apr="${l.id}" ${S.ro ? 'disabled' : ''}>Aprovar pgto</button>`}</td></tr>`; }).join('') : `<tr><td colspan="8" class="empty">${V.f === 'abertas' ? 'Nenhuma guia pendente em aberto.' : 'Nenhuma guia neste filtro.'}</td></tr>`}</tbody>`;
+      <td style="text-align:right">${transf(l) ? `<div class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap"><div style="text-align:right;line-height:1.2" title="${esc(transf(l).criado_por || '')}"><b style="color:var(--ok);font-size:12px">✓ Pago em ${compLabel(transf(l).destino_competencia)}</b><div class="muted" style="font-size:11px">${esc(dentById(transf(l).dentista_id)?.nome || '')} · ${brl(transf(l).valor)}</div></div><button class="btn ghost sm" data-detr="${l.id}" title="Desfazer">↺</button></div>` : l.aprovado ? `<div class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap"><div style="text-align:right;line-height:1.2" title="${esc(ap?.por || '')}"><b style="color:var(--ok);font-size:12px">✓ Aprovado</b><div class="muted" style="font-size:11px">${ap?.em ? dtf(ap.em) : ''}</div></div><button class="btn ghost sm" data-desap="${l.id}" ${S.ro ? 'disabled' : ''} title="Desfazer aprovação">↺</button></div>` : `<button class="btn sm pri" data-apr="${l.id}">Aprovar pgto</button>`}</td></tr>`; }).join('') : `<tr><td colspan="8" class="empty">${V.f === 'abertas' ? 'Nenhuma guia pendente em aberto.' : 'Nenhuma guia neste filtro.'}</td></tr>`}</tbody>`;
   const T = $('#tblPend');
   T.querySelectorAll('[data-pov]').forEach(x => x.onchange = () => { if (x.value === '_cur') return; S.overrides[x.dataset.pov] = x.value; delete S.overridesAuto[x.dataset.pov]; run(false); salvar(); });
-  T.querySelectorAll('[data-apr]').forEach(b => b.onclick = () => {
-    const l = TODAS.find(x => x.id === +b.dataset.apr);
-    if (!l.executorId && l.origem !== 'split') { toast('Escolha o dentista executor antes de aprovar.'); T.querySelector(`[data-pov="${l.id}"]`)?.focus(); return; }
-    S.aprovadas[l.id] = { em: new Date().toISOString(), por: S.user?.email || '' };
-    run(false); salvar(); toast(`Guia ${l.guiaRaw} aprovada: ${brl(l.valor)} entrou na produção de ${execTxt(l)}`);
-  });
+  T.querySelectorAll('[data-apr]').forEach(b => b.onclick = () => { const l = TODAS.find(x => x.id === +b.dataset.apr); if (l) abrirAprovacao([l]); });
+  T.querySelectorAll('[data-detr]').forEach(b => b.onclick = () => { const l = TODAS.find(x => x.id === +b.dataset.detr); if (l && transf(l)) desfazerTransf(transf(l)); });
   T.querySelectorAll('[data-desap]').forEach(b => b.onclick = () => { delete S.aprovadas[b.dataset.desap]; run(false); salvar(); toast('Aprovação desfeita: a guia voltou para pendente'); });
   $('#pagerPend').innerHTML = `<span>${n0(list.length)} linhas · ${brl(list.reduce((a, l) => a + l.valor, 0))}</span><span class="sp"></span>
     <button class="btn sm" ${V.page ? '' : 'disabled'} data-pp="-1">‹</button><span>pág. ${V.page + 1} de ${pages}</span><button class="btn sm" ${V.page < pages - 1 ? '' : 'disabled'} data-pp="1">›</button>`;
   $('#pagerPend').querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { V.page += +b.dataset.pp; renderPend(); });
-  $('#pBulk').onclick = async () => {
-    if (!aprovaveis.length) return;
-    const semExec = list.filter(l => l.pend && !l.executorId && l.origem !== 'split').length;
-    if (!await dialog('Aprovar pagamento das guias filtradas?', `${n0(aprovaveis.length)} linha(s) · ${brl(aprovaveis.reduce((a, l) => a + l.valor, 0))} entram na produção e na comissão dos executores.${semExec ? `\n${n0(semExec)} linha(s) sem executor ficam de fora.` : ''}`, { okText: 'Aprovar' })) return;
-    const em = new Date().toISOString();
-    aprovaveis.forEach(l => { S.aprovadas[l.id] = { em, por: S.user?.email || '' }; });
-    run(false); salvar(); toast(`${n0(aprovaveis.length)} guia(s) aprovada(s)`);
+  $('#pBulk').onclick = () => { if (aprovaveis.length) abrirAprovacao(aprovaveis); };
+}
+
+/* ===================== pagar pendência em outra competência ===================== */
+async function carregarPendPagas() {
+  S.pendPagas = []; S.transferidas = {};
+  try {
+    const r1 = await sb.from('pendencias_pagas').select('*').eq('destino_competencia', S.conc.competencia).order('criado_em');
+    if (r1.error) throw r1.error; S.pendPagas = r1.data || [];
+    if (S.conc.id) { const r2 = await sb.from('pendencias_pagas').select('*').eq('origem_conciliacao_id', S.conc.id); if (r2.error) throw r2.error; (r2.data || []).forEach(x => { S.transferidas[x.linha_id] = x; }); }
+    S.pendPagasOk = true;
+  } catch (e) { S.pendPagasOk = false; console.warn('pendencias_pagas', e); }
+}
+const pendPagasParaMotor = () => (S.pendPagas || []).map(p => ({ id: p.id, dentistaId: p.dentista_id, valor: +p.valor || 0, guia: p.guia, paciente: p.paciente, procedimento: p.procedimento, origemComp: compLabel(p.origem_competencia) }));
+const transf = l => (S.transferidas || {})[String(l.id)];
+const mesMais = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+function valorInformado(l, dId) {
+  let v = 0; const fs = S.denFiles.filter(f => f.dentistaId === dId);
+  fs.forEach(f => (f.itens || []).forEach(it => { if (it.guia && it.guia === l.guia) v += +it.valor || 0; }));
+  if (!v && l.atendimento) fs.forEach(f => (f.itens || []).forEach(it => { if (!it.guia && it.atend === l.atendimento) v += +it.valor || 0; }));
+  return v;
+}
+const lerValor = t => { const n = Number(String(t ?? '').replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isFinite(n) ? n : NaN; };
+async function abrirAprovacao(lines) {
+  const um = lines.length === 1, l0 = lines[0], atual = S.conc.competencia.slice(0, 7);
+  let concs = [];
+  try { concs = await q(sb.from('conciliacoes').select('competencia,status'), 'Competências'); } catch (e) { fail(e); return; }
+  const stat = {}; concs.forEach(c => { stat[c.competencia.slice(0, 7)] = c.status; });
+  const execPad = l => l.executorId || (l.split || [])[0]?.dentistaId || '';
+  const valPad = (l, d) => +l.valor || valorInformado(l, d) || 0;
+  $('#apvTitulo').textContent = um ? `Aprovar pagamento da guia ${l0.guiaRaw}` : `Aprovar pagamento de ${n0(lines.length)} guias`;
+  $('#apvInfo').textContent = um ? `${l0.paciente || ''} · ${l0.procedimento || ''}\nPendência: ${l0.obs || l0.status || '—'}\nValor no sistema: ${brl(l0.valor)}` : `Cada guia vai para o seu executor. Guias com valor R$ 0,00 no sistema usam o valor que o dentista informou na produção.`;
+  $('#apvExecWrap').classList.toggle('hide', !um); $('#apvValorWrap').classList.toggle('hide', !um);
+  if (um) {
+    $('#apvExec').innerHTML = `<option value="">— escolha o dentista —</option>` + ativos().map(d => `<option value="${d.id}">${esc(d.nome)}</option>`).join('');
+    $('#apvExec').value = execPad(l0);
+    const pv = () => { $('#apvValor').value = valPad(l0, $('#apvExec').value).toFixed(2).replace('.', ','); };
+    pv(); $('#apvExec').onchange = pv;
+  }
+  let pad = S.ro ? mesMais(atual, 1) : atual;
+  while (stat[pad] === 'fechada') pad = mesMais(pad, 1);
+  $('#apvComp').value = pad;
+  const info = () => { const v = $('#apvComp').value; const st = stat[v];
+    $('#apvCompInfo').innerHTML = !v ? '' : v === atual ? (S.ro ? '<span style="color:var(--bad)">Esta competência está fechada: escolha outra.</span>' : 'Esta competência: a guia entra na comissão deste mês.')
+      : st === 'fechada' ? '<span style="color:var(--bad)">Competência fechada: escolha outra.</span>' : st ? `${compLabel(v + '-01')} (aberta): a guia sai das pendências daqui e entra na comissão de lá.` : `${compLabel(v + '-01')} ainda não foi criada: a guia entra na comissão quando o mês for aberto.`; };
+  info(); $('#apvComp').oninput = info;
+  $('#apvModal').classList.add('on');
+  const fechar = () => $('#apvModal').classList.remove('on');
+  $('#apvNao').onclick = fechar;
+  $('#apvSim').onclick = async () => {
+    const v = $('#apvComp').value;
+    if (!v) { toast('Escolha a competência.'); return; }
+    if ((v === atual && S.ro) || stat[v] === 'fechada') { toast('Essa competência está fechada. Escolha outra.'); return; }
+    const itens = lines.map(l => { const d = um ? $('#apvExec').value : execPad(l); return { l, d, valor: um ? lerValor($('#apvValor').value) : valPad(l, d) }; });
+    if (itens.some(x => !x.d)) { toast('Escolha o dentista executor.'); return; }
+    if (itens.some(x => !isFinite(x.valor) || x.valor < 0)) { toast('Valor inválido.'); return; }
+    const em = new Date().toISOString(), por = S.user?.email || '';
+    try {
+      if (v === atual) {
+        itens.forEach(({ l, d, valor }) => { if (l.origem !== 'split' || um) { S.overrides[l.id] = d; delete S.overridesAuto[l.id]; } S.aprovadas[l.id] = { em, por, ...(Math.abs(valor - (+l.valor || 0)) > 0.004 ? { valor } : {}) }; });
+        fechar(); run(false); salvar();
+        toast(um ? `Guia ${l0.guiaRaw} aprovada: ${brl(itens[0].valor)} entrou na comissão de ${dentById(itens[0].d)?.nome || ''}` : `${n0(itens.length)} guia(s) aprovada(s) neste mês`);
+      } else {
+        if (!S.conc.id) { toast('Salve a competência antes (suba a planilha do sistema).'); return; }
+        const rows = itens.map(({ l, d, valor }) => ({ origem_conciliacao_id: S.conc.id, origem_competencia: S.conc.competencia, destino_competencia: v + '-01', linha_id: String(l.id), guia: l.guiaRaw, atendimento: l.atendimento || null, paciente: l.paciente || null, procedimento: l.procedimento || null, motivo: l.obs || null, dentista_id: d, valor: Math.round(valor * 100) / 100, criado_por: por }));
+        const r = await q(sb.from('pendencias_pagas').upsert(rows, { onConflict: 'origem_conciliacao_id,linha_id' }).select('*'), 'Aprovar em outra competência');
+        (r || []).forEach(x => { S.transferidas[x.linha_id] = x; });
+        itens.forEach(({ l }) => { delete S.aprovadas[l.id]; });
+        fechar(); if (!S.ro) salvar(); run(false);
+        toast(`${n0(itens.length)} guia(s) aprovada(s) para pagamento em ${compLabel(v + '-01')}`);
+      }
+    } catch (e) { fail(e); }
   };
+}
+async function desfazerTransf(x) {
+  if (!await dialog('Desfazer aprovação?', `A guia ${x.guia} sai da comissão de ${compLabel(x.destino_competencia)} e volta a ser pendência de ${compLabel(x.origem_competencia)}.`, { okText: 'Desfazer' })) return;
+  try {
+    await q(sb.from('pendencias_pagas').delete().eq('id', x.id), 'Desfazer');
+    delete S.transferidas[x.linha_id]; S.pendPagas = (S.pendPagas || []).filter(p => p.id !== x.id);
+    run(false); toast('Aprovação desfeita');
+  } catch (e) { fail(e); }
 }
 
 /* somente leitura quando fechada */
@@ -1282,7 +1361,7 @@ function abaXlsx(wb, rows, nome) { const ws = XLSX.utils.json_to_sheet(rows.leng
 $('#pExport').onclick = () => {
   const E = S.pendExp; if (!E) { toast('Nada para exportar.'); return; }
   const wb = XLSX.utils.book_new();
-  abaXlsx(wb, E.list.map(l => ({ Data: l.data ? l.data.toLocaleDateString('pt-BR') : '', Guia: l.guiaRaw, Atendimento: l.atendimento, Paciente: l.paciente, 'Resp. no sistema': l.dentistaSistema, Procedimento: l.procedimento, Executor: execTxt(l), 'Motivo da pendência': l.obs || '', Status: l.status || l.situacao, Valor: +(+l.valor || 0).toFixed(2), 'Pgto aprovado': l.aprovado ? 'Sim' : 'Não', 'Aprovado em': S.aprovadas[l.id]?.em ? new Date(S.aprovadas[l.id].em).toLocaleString('pt-BR') : '', 'Aprovado por': S.aprovadas[l.id]?.por || '' })), 'Guias pendentes');
+  abaXlsx(wb, E.list.map(l => ({ Data: l.data ? l.data.toLocaleDateString('pt-BR') : '', Guia: l.guiaRaw, Atendimento: l.atendimento, Paciente: l.paciente, 'Resp. no sistema': l.dentistaSistema, Procedimento: l.procedimento, Executor: execTxt(l), 'Motivo da pendência': l.obs || '', Status: l.status || l.situacao, Valor: +(+l.valor || 0).toFixed(2), 'Pgto aprovado': transf(l) ? 'Sim, em ' + compLabel(transf(l).destino_competencia) : l.aprovado ? 'Sim' : 'Não', 'Aprovado em': transf(l) ? new Date(transf(l).criado_em).toLocaleString('pt-BR') : S.aprovadas[l.id]?.em ? new Date(S.aprovadas[l.id].em).toLocaleString('pt-BR') : '', 'Aprovado por': transf(l)?.criado_por || S.aprovadas[l.id]?.por || '' })), 'Guias pendentes');
   abaXlsx(wb, E.eRows.map(([k, o]) => ({ 'Executor (em aberto)': k === '_' ? '— sem executor —' : o.nome, Linhas: o.n, Valor: +o.v.toFixed(2) })), 'Por executor');
   abaXlsx(wb, E.mRows.map(([k, o]) => ({ 'Motivo (em aberto)': k, Linhas: o.n, Valor: +o.v.toFixed(2) })), 'Por motivo');
   XLSX.writeFile(wb, `Guias_pendentes_${nomeArq(compLabel(S.conc.competencia))}${E.f === 'abertas' ? '_em_aberto' : E.f === 'aprovadas' ? '_aprovadas' : ''}.xlsx`);

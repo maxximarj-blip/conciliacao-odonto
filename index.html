@@ -188,7 +188,7 @@ tr.flash td{animation:flash 2.4s ease-out}@keyframes flash{0%,40%{background:#ff
     <button data-tab="esp">Especialidades</button>
     <button data-tab="hist">Histórico</button>
   </nav>
-  <div class="user" title="versão 2026.11.15-9"><span class="save" id="saveState"></span><span id="userChip"></span><button class="btn sm hide" id="btnSol" style="background:var(--accent);border-color:var(--accent);color:var(--ink)">Solicitações <span id="solCnt"></span></button><button class="btn sm ghost" id="btnSair" style="color:#bfd6d2">Sair</button></div>
+  <div class="user" title="versão 2026.12.17-1"><span class="save" id="saveState"></span><span id="userChip"></span><button class="btn sm hide" id="btnSol" style="background:var(--accent);border-color:var(--accent);color:var(--ink)">Solicitações <span id="solCnt"></span></button><button class="btn sm ghost" id="btnSair" style="color:#bfd6d2">Sair</button></div>
 </div></header>
 
 <div class="wrap">
@@ -268,6 +268,7 @@ tr.flash td{animation:flash 2.4s ease-out}@keyframes flash{0%,40%{background:#ff
   <div id="pendEmpty" class="card empty"><b>Nenhuma conciliação ainda</b>Suba as planilhas na aba Conciliação e clique em "Conciliar".</div>
   <div id="pendBody" class="hide">
     <div class="chips" id="pendChips" style="margin-bottom:14px"></div>
+    <div class="card hide" id="pendRecebidas" style="margin-bottom:14px"></div>
     <div class="grid2" style="grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)">
       <div class="card"><h3 style="margin:0 0 10px">Por executor</h3><table class="t" id="tblPendDent"></table></div>
       <div class="card"><h3 style="margin:0 0 10px">Por motivo</h3><table class="t" id="tblPendMot"></table></div>
@@ -357,7 +358,7 @@ tr.flash td{animation:flash 2.4s ease-out}@keyframes flash{0%,40%{background:#ff
     <label class="fld"><span>E-mail</span><input class="inp" id="lgEmail" type="email" autocomplete="username" required></label>
     <label class="fld" style="margin-top:10px"><span>Senha</span><input class="inp" id="lgSenha" type="password" autocomplete="current-password" required></label>
     <button class="btn pri" style="width:100%;justify-content:center;margin-top:16px" id="lgBtn">Entrar</button>
-    <p class="muted" style="font-size:11px;text-align:center;margin:12px 0 0">versão 2026.11.15-9</p>
+    <p class="muted" style="font-size:11px;text-align:center;margin:12px 0 0">versão 2026.12.17-1</p>
     <p class="muted" id="lgMsg" style="font-size:12.5px;min-height:18px;margin:10px 0 0"></p>
     <div class="lg-links"><a href="#" id="lnkAcesso">Solicitar acesso</a><span>·</span><a href="#" id="lnkSenha">Esqueci minha senha</a></div>
   </form>
@@ -403,14 +404,21 @@ tr.flash td{animation:flash 2.4s ease-out}@keyframes flash{0%,40%{background:#ff
   <div class="row"><span id="pgTotal" class="mono" style="font-size:12.5px"></span><span class="sp"></span><button class="btn ghost" id="pgCancel">Cancelar</button><button class="btn pri" id="pgOk">Confirmar envio</button></div>
 </div></div>
 <div class="modal-bg" id="modal"><div class="modal"><h3 id="mTitle"></h3><p id="mText" class="muted" style="margin:0 0 12px;white-space:pre-line"></p><textarea class="inp hide" id="mInput" rows="3" style="resize:vertical;margin-bottom:14px"></textarea><div class="row"><span class="sp"></span><button class="btn ghost" id="mNo">Cancelar</button><button class="btn pri" id="mYes">Confirmar</button></div></div></div>
+<div class="modal-bg" id="apvModal"><div class="modal" style="width:min(560px,100%)"><h3 id="apvTitulo" style="margin-top:0">Aprovar pagamento</h3>
+  <p class="muted" id="apvInfo" style="margin:0 0 14px;white-space:pre-line;font-size:13px"></p>
+  <label class="fld" style="margin-bottom:6px"><span>Pagar na competência</span><input class="inp" type="month" id="apvComp"></label>
+  <div class="muted" id="apvCompInfo" style="font-size:12px;margin-bottom:12px"></div>
+  <label class="fld" id="apvExecWrap" style="margin-bottom:12px"><span>Dentista executor</span><select class="inp" id="apvExec"></select></label>
+  <label class="fld" id="apvValorWrap" style="margin-bottom:14px"><span>Valor a pagar (R$)</span><input class="inp" id="apvValor" inputmode="decimal"><span class="muted" style="font-weight:400;font-size:11.5px">Quando o sistema tem R$ 0,00, vem o valor que o dentista informou. Pode alterar.</span></label>
+  <div class="row"><span class="sp"></span><button class="btn ghost" id="apvNao">Cancelar</button><button class="btn pri" id="apvSim">Aprovar</button></div></div></div>
 <div class="toast" id="toast"></div>
 
 <script src="js/vendor/xlsx.full.min.js"></script>
 <script src="js/vendor/supabase.js"></script>
 <script src="js/vendor/jspdf.umd.min.js"></script>
 <script src="js/vendor/jspdf.plugin.autotable.min.js"></script>
-<script src="js/config.js?v=2026.11.15-9"></script>
-<script src="js/core.js?v=2026.11.15-9"></script>
-<script src="js/app.js?v=2026.11.15-9"></script>
+<script src="js/config.js?v=2026.12.17-1"></script>
+<script src="js/core.js?v=2026.12.17-1"></script>
+<script src="js/app.js?v=2026.12.17-1"></script>
 </body>
 </html>
